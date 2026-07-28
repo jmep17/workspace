@@ -14,6 +14,13 @@ set -gx VISUAL nvim
 # (/usr/local/bin on an Intel Mac — same caveat as the tmux/ghostty paths.)
 fish_add_path /opt/homebrew/bin /opt/homebrew/sbin
 
+# node via fnm (brew, see README); --use-on-cd switches versions on
+# .node-version / .nvmrc. Outside the interactive guard so -c shells
+# (e.g. VS Code's `fish -l -c "pnpm run dev"`) get node on PATH too.
+if command -q fnm
+    fnm env --use-on-cd | source
+end
+
 # Claude VM (UTM) workflow: vm-in / vm-out in functions/ copy the current
 # repo into a credential-free guest and pull Claude's commits back as
 # patches. They ssh to the `claude-vm` alias; override with CLAUDE_VM.
@@ -21,12 +28,6 @@ fish_add_path /opt/homebrew/bin /opt/homebrew/sbin
 if status is-interactive
     # ── Interactive setup ────────────────────────────────────────────
     set -g fish_greeting ""    # no banner; the tmux status line is enough
-
-    # node via fnm (brew, see README); --use-on-cd switches versions on
-    # .node-version / .nvmrc.
-    if command -q fnm
-        fnm env --use-on-cd | source
-    end
 
     # fzf key bindings: C-r history, C-t files (needs fzf ≥ 0.48).
     if command -q fzf
