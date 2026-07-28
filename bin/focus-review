@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""focus-review — ADHD-friendly pull request review, one chunk at a time.
+
+Review the diff of the current branch against a base branch as a queue of
+small, single-focus chunks (one file each; big files split per hunk).
+Progress is saved after every chunk, so walking away costs nothing:
+running `focus-review` again resumes with a recap of where you were.
+
+Usage:
+  focus-review start [BASE] [--order size|large|path] [--split N] [--no-clear]
+  focus-review              resume the session in this repo
+  focus-review status       progress + where you left off (no side effects)
+  focus-review notes        compile notes/flags into paste-ready markdown
+  focus-review reset        discard the session
+
+Typical flow:
+  gh pr checkout 123        (or git checkout the branch yourself)
+  focus-review start main
+  ... Enter=looks good  n=note  f=flag  s=later  o=open in $EDITOR  b=break
+  focus-review notes > review.md
+
+BASE defaults to origin/HEAD (usually origin/main). State lives in
+.git/focus-review.json of the reviewed repo and is never committed.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+SPLIT_DEFAULT = 80          # files over this many changed lines split per hunk
+BREAK_NUDGE_SECS = 20 * 60  # gentle nudge after this much continuous review
+
+# ---------------------------------------------------------------- terminal
+
+def use_color():
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+def c(code, text):
+    return f"\033[{code}m{text}\033[0m" if use_color() else text
+
+def bold(t):   return c("1", t)
+def dim(t):    return c("2", t)
+def green(t):  return c("32", t)
+def red(t):    return c("31", t)
+def yellow(t): return c("33", t)
+def cyan(t):   return c("36", t)
+
+def clear_screen(enabled):
+    if enabled and sys.stdout.isatty():
+        print("\033[2J\033[H", end="")
+
+# --------------------------------------------------------------------- git
+
+def git(*args, check=True):
+    res = subprocess.run(["git", *args], capture_output=True, text=True)
+    if check and res.returncode != 0:
+        sys.exit(f"focus-review: git {' '.join(args)} failed:\n{res.stderr.strip()}")
+    return res.stdout
+
+def state_path():
+    return os.path.join(git("rev-parse", "--git-dir").strip(), "focus-review.json")
+
+def detect_base():
+    ref = git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", check=False).strip()
+    if ref:
+        return ref.replace("refs/remotes/", "", 1)
+    for cand in ("origin/main", "main", "origin/master", "master"):
+        if subprocess.run(["git", "rev-parse", "--verify", "--quiet", cand],
+                          capture_output=True).returncode == 0:
+            return cand
+    sys.exit("focus-review: couldn't guess a base branch — pass one: focus-review start BASE")
+
+# ------------------------------------------------------------ diff parsing
+
+def parse_diff(base, split_over):
+    """Return a list of chunk dicts from `git diff base...HEAD`."""
+    raw = git("diff", "--no-color", "--no-ext-diff", f"{base}...HEAD")
+    chunks = []
+    for file_diff in re.split(r"(?m)^(?=diff --git )", raw):
+        if not file_diff.strip():
+            continue
+        lines = file_diff.splitlines()
+        m = re.match(r'diff --git (?:"?a/(.+?)"?) (?:"?b/(.+?)"?)$', lines[0])
+        path = (m.group(2) or m.group(1)) if m else lines[0]
+        first_hunk = next((i for i, l in enumerate(lines) if l.startswith("@@")), None)
+        header, body = lines[:first_hunk], lines[first_hunk:] if first_hunk is not None else []
+        added = sum(1 for l in body if l.startswith("+"))
+        removed = sum(1 for l in body if l.startswith("-"))
+
+        def chunk(patch_lines, label, a, r):
+            return {"file": path, "label": label, "patch": "\n".join(patch_lines),
+                    "added": a, "removed": r, "status": "todo", "note": ""}
+
+        if first_hunk is None:  # binary / mode-only change
+            chunks.append(chunk(lines, "", added, removed))
+        elif added + removed <= split_over:
+            chunks.append(chunk(lines, "", added, removed))
+        else:
+            hunks, cur = [], []
+            for l in body:
+                if l.startswith("@@") and cur:
+                    hunks.append(cur)
+                    cur = []
+                cur.append(l)
+            if cur:
+                hunks.append(cur)
+            for i, h in enumerate(hunks, 1):
+                a = sum(1 for l in h if l.startswith("+"))
+                r = sum(1 for l in h if l.startswith("-"))
+                label = f"part {i}/{len(hunks)}" if len(hunks) > 1 else ""
+                chunks.append(chunk(header + h, label, a, r))
+    return chunks
+
+# ------------------------------------------------------------------- state
+
+def load_session(required=True):
+    try:
+        with open(state_path()) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        if required:
+            sys.exit("focus-review: no session in this repo — start one: focus-review start [BASE]")
+        return None
+
+def save_session(s):
+    with open(state_path(), "w") as f:
+        json.dump(s, f, indent=1)
+
+# ----------------------------------------------------------------- display
+
+def progress_bar(s, width=24):
+    done = sum(1 for ch in s["chunks"] if ch["status"] != "todo")
+    total = len(s["chunks"])
+    filled = round(width * done / total) if total else 0
+    bar = "█" * filled + "░" * (width - filled)
+    return f"[{bar}] {done}/{total}"
+
+def chunk_title(ch):
+    label = f"  {ch['label']}" if ch["label"] else ""
+    return f"{ch['file']}{label}  {green('+' + str(ch['added']))} {red('-' + str(ch['removed']))}"
+
+def render_patch(ch):
+    for line in ch["patch"].splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            print(green(line))
+        elif line.startswith("-") and not line.startswith("---"):
+            print(red(line))
+        elif line.startswith("@@"):
+            print(cyan(line))
+        elif line.startswith(("diff --git", "index ", "--- ", "+++ ", "new file", "deleted file", "rename ", "similarity ")):
+            print(dim(line))
+        else:
+            print(line)
+
+def minutes(secs):
+    return max(1, round(secs / 60))
+
+def recap(s):
+    todo = [ch for ch in s["chunks"] if ch["status"] == "todo"]
+    flagged = [ch for ch in s["chunks"] if ch["status"] == "flagged"]
+    noted = [ch for ch in s["chunks"] if ch["note"]]
+    print(bold(f"Reviewing {s['head_branch']} against {s['base']}"))
+    print(f"  {progress_bar(s)}  ·  {len(flagged)} flagged  ·  "
+          f"{len(noted)} notes  ·  {minutes(s['seconds'])} min so far")
+    if noted:
+        last = noted[-1]
+        print(f"  last note ({last['file']}): {dim(last['note'].splitlines()[-1])}")
+    if todo:
+        print(f"  next up: {todo[0]['file']}" + (f" ({todo[0]['label']})" if todo[0]["label"] else ""))
+    print()
+
+# ------------------------------------------------------------ review loop
+
+def open_in_editor(ch):
+    editor = os.environ.get("EDITOR", "vi")
+    line = 1
+    m = re.search(r"(?m)^@@ -\d+(?:,\d+)? \+(\d+)", ch["patch"])
+    if m:
+        line = int(m.group(1))
+    subprocess.run([editor, f"+{line}", ch["file"]])
+
+def review_loop(s, clear=True):
+    run_start = last_save = time.monotonic()
+    nudged = False
+
+    def flush_time():
+        nonlocal last_save
+        now = time.monotonic()
+        s["seconds"] += now - last_save
+        last_save = now
+
+    while True:
+        queue = [ch for ch in s["chunks"] if ch["status"] == "todo"]
+        second_pass = False
+        if not queue:
+            queue = [ch for ch in s["chunks"] if ch["status"] == "flagged"]
+            second_pass = bool(queue)
+        if not queue:
+            flush_time()
+            save_session(s)
+            finish(s)
+            return
+
+        ch = queue[0]
+        clear_screen(clear)
+        header = "second look" if second_pass else "chunk"
+        done = sum(1 for x in s["chunks"] if x["status"] not in ("todo",))
+        print(f"{progress_bar(s)}  {dim('·')}  {bold(header)}  {chunk_title(ch)}")
+        if ch["note"]:
+            print(yellow(f"  earlier note: {ch['note']}"))
+        print()
+        render_patch(ch)
+        print()
+
+        if not nudged and time.monotonic() - run_start > BREAK_NUDGE_SECS:
+            nudged = True
+            print(yellow("  ☕ 20 minutes in — a break now costs nothing, everything is saved."))
+
+        prompt = ("[Enter] looks good  [n] note  [f] flag  [s] later  "
+                  "[o] open in editor  [b] break/quit > ")
+        try:
+            ans = input(dim(prompt)).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ans = "b"
+            print()
+
+        if ans in ("", "y", "ok"):
+            ch["status"] = "ok"
+        elif ans == "n":
+            try:
+                note = input("  note: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                note = ""
+            if note:
+                ch["note"] = (ch["note"] + "\n" + note).strip()
+                ch["status"] = "noted"
+        elif ans == "f":
+            if second_pass:
+                try:
+                    note = input("  what still bothers you (kept as a note): ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    note = ""
+                if note:
+                    ch["note"] = (ch["note"] + "\n" + note).strip()
+                ch["status"] = "noted"
+            else:
+                ch["status"] = "flagged"
+        elif ans == "s":
+            # recycle to the end of the queue
+            s["chunks"].remove(ch)
+            s["chunks"].append(ch)
+        elif ans == "o":
+            open_in_editor(ch)
+        elif ans in ("b", "q"):
+            flush_time()
+            save_session(s)
+            nxt = queue[0]
+            print(f"\nSaved. {progress_bar(s)} done — "
+                  f"when you're back, `focus-review` drops you at {bold(nxt['file'])}.")
+            return
+        flush_time()
+        save_session(s)
+
+def finish(s):
+    noted = [ch for ch in s["chunks"] if ch["note"]]
+    print(f"\n{green('✓')} {bold('Review complete.')}  {progress_bar(s)}  "
+          f"·  {minutes(s['seconds'])} min total")
+    if noted:
+        print(f"  {len(noted)} chunk(s) have notes — compile them with: "
+              f"{bold('focus-review notes')}")
+    else:
+        print("  No notes — looks like an approve.")
+    print(f"  When you're done with the session: {bold('focus-review reset')}")
+
+# --------------------------------------------------------------- commands
+
+def cmd_start(argv):
+    order, split_over, clear = "size", SPLIT_DEFAULT, True
+    base = None
+    it = iter(argv)
+    for a in it:
+        if a == "--order":
+            order = next(it, "size")
+        elif a == "--split":
+            split_over = int(next(it, SPLIT_DEFAULT))
+        elif a == "--no-clear":
+            clear = False
+        elif a.startswith("-"):
+            sys.exit(f"focus-review: unknown option {a}")
+        else:
+            base = a
+    if order not in ("size", "large", "path"):
+        sys.exit("focus-review: --order must be size, large, or path")
+
+    existing = load_session(required=False)
+    if existing and any(ch["status"] == "todo" for ch in existing["chunks"]):
+        sys.exit("focus-review: a session is already in progress here — "
+                 "`focus-review` to resume or `focus-review reset` to discard it.")
+
+    base = base or detect_base()
+    chunks = parse_diff(base, split_over)
+    if not chunks:
+        sys.exit(f"focus-review: no diff between {base} and HEAD — nothing to review.")
+
+    keys = {"size": lambda ch: ch["added"] + ch["removed"],
+            "large": lambda ch: -(ch["added"] + ch["removed"]),
+            "path": lambda ch: ch["file"]}
+    chunks.sort(key=keys[order])
+
+    s = {"version": 1, "base": base,
+         "head_branch": git("rev-parse", "--abbrev-ref", "HEAD").strip(),
+         "head_sha": git("rev-parse", "HEAD").strip(),
+         "seconds": 0, "chunks": chunks}
+    save_session(s)
+    total = sum(ch["added"] + ch["removed"] for ch in chunks)
+    print(f"{len(chunks)} chunks queued ({total} changed lines), smallest first."
+          if order == "size" else f"{len(chunks)} chunks queued.")
+    print(dim("Everything is saved as you go — quitting mid-review is free.\n"))
+    review_loop(s, clear=clear)
+
+def cmd_resume(argv):
+    clear = "--no-clear" not in argv
+    s = load_session()
+    if git("rev-parse", "HEAD").strip() != s["head_sha"]:
+        print(yellow("note: HEAD has moved since this session started — "
+                     "you're reviewing the snapshot taken at start. "
+                     "`focus-review reset` + `start` to re-snapshot.\n"))
+    recap(s)
+    review_loop(s, clear=clear)
+
+def cmd_status(_argv):
+    recap(load_session())
+
+def cmd_notes(_argv):
+    s = load_session()
+    noted = [ch for ch in s["chunks"] if ch["note"]]
+    flagged = [ch for ch in s["chunks"] if ch["status"] == "flagged"]
+    print(f"## Review notes — `{s['head_branch']}` vs `{s['base']}`\n")
+    if not noted and not flagged:
+        print("No concerns recorded — LGTM.")
+        return
+    for ch in noted:
+        loc = f"`{ch['file']}`" + (f" ({ch['label']})" if ch["label"] else "")
+        for line in ch["note"].splitlines():
+            print(f"- [ ] {loc}: {line}")
+    if flagged:
+        print("\nStill flagged for a second look:")
+        for ch in flagged:
+            print(f"- `{ch['file']}`" + (f" ({ch['label']})" if ch["label"] else ""))
+
+def cmd_reset(_argv):
+    try:
+        os.remove(state_path())
+        print("Session discarded.")
+    except FileNotFoundError:
+        print("No session to discard.")
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return
+    cmds = {"start": cmd_start, "resume": cmd_resume, "status": cmd_status,
+            "notes": cmd_notes, "reset": cmd_reset}
+    if argv and argv[0] in cmds:
+        cmds[argv[0]](argv[1:])
+    elif not argv or argv[0].startswith("-"):
+        if load_session(required=False):
+            cmd_resume(argv)
+        else:
+            print(__doc__.strip())
+    else:
+        sys.exit(f"focus-review: unknown command '{argv[0]}' (try --help)")
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(0)
