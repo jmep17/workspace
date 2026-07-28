@@ -7,11 +7,22 @@ Progress is saved after every chunk, so walking away costs nothing:
 running `focus-review` again resumes with a recap of where you were.
 
 Usage:
-  focus-review start [BASE] [--order size|large|path] [--split N] [--no-clear]
+  focus-review start [BASE] [--order size|large|path|risk] [--split N]
+                     [--summaries] [--no-clear]
   focus-review              resume the session in this repo
   focus-review status       progress + where you left off (no side effects)
   focus-review notes        compile notes/flags into paste-ready markdown
   focus-review reset        discard the session
+
+Orders: size (smallest first, the default — momentum before the hard
+files), large, path, or risk (auth/migration/concurrency-looking chunks
+first, tests and docs last; risky chunks get a ⚠ badge in any order).
+
+--summaries asks an LLM for a one-sentence plain-words description of
+each chunk, shown under its title — cuts the cost of re-orienting after
+a break. Uses `claude -p` by default; override with FOCUS_REVIEW_SUMMARIZER
+(a command that reads the prompt on stdin and prints one line). Summaries
+are generated lazily per chunk and cached in the session.
 
 Typical flow:
   gh pr checkout 123        (or git checkout the branch yourself)
@@ -26,6 +37,8 @@ BASE defaults to origin/HEAD (usually origin/main). State lives in
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -73,6 +86,28 @@ def detect_base():
             return cand
     sys.exit("focus-review: couldn't guess a base branch — pass one: focus-review start BASE")
 
+# ------------------------------------------------------------ risk scoring
+
+RISK_PATH_WORDS = ("migrat", "auth", "secur", "crypt", "password", "secret",
+                   "token", "payment", "billing", "permission", "acl",
+                   "session", "lock", "mutex", "thread", "concurren",
+                   "queue", "schema")
+RISK_CODE_WORDS = ("password", "secret", "token", "eval(", "exec(",
+                   "subprocess", "shell=true", "select ", "delete from",
+                   "drop table", "todo", "fixme", "xxx")
+LOW_RISK_HINTS = ("test", "spec.", "_spec", "docs/", ".md", ".lock",
+                  "lock.json", "lock.yaml", "snapshot")
+
+def risk_score(path, patch_lines):
+    p = path.lower()
+    score = 3 * sum(1 for w in RISK_PATH_WORDS if w in p)
+    added = "\n".join(l for l in patch_lines
+                      if l.startswith("+") and not l.startswith("+++")).lower()
+    score += min(3, sum(1 for w in RISK_CODE_WORDS if w in added))
+    if any(h in p for h in LOW_RISK_HINTS):
+        score -= 2
+    return score
+
 # ------------------------------------------------------------ diff parsing
 
 def parse_diff(base, split_over):
@@ -92,7 +127,8 @@ def parse_diff(base, split_over):
 
         def chunk(patch_lines, label, a, r):
             return {"file": path, "label": label, "patch": "\n".join(patch_lines),
-                    "added": a, "removed": r, "status": "todo", "note": ""}
+                    "added": a, "removed": r, "status": "todo", "note": "",
+                    "risk": risk_score(path, patch_lines)}
 
         if first_hunk is None:  # binary / mode-only change
             chunks.append(chunk(lines, "", added, removed))
@@ -140,7 +176,9 @@ def progress_bar(s, width=24):
 
 def chunk_title(ch):
     label = f"  {ch['label']}" if ch["label"] else ""
-    return f"{ch['file']}{label}  {green('+' + str(ch['added']))} {red('-' + str(ch['removed']))}"
+    badge = f"  {yellow('⚠ risky')}" if ch.get("risk", 0) >= 3 else ""
+    return (f"{ch['file']}{label}  "
+            f"{green('+' + str(ch['added']))} {red('-' + str(ch['removed']))}{badge}")
 
 def render_patch(ch):
     for line in ch["patch"].splitlines():
@@ -171,6 +209,25 @@ def recap(s):
     if todo:
         print(f"  next up: {todo[0]['file']}" + (f" ({todo[0]['label']})" if todo[0]["label"] else ""))
     print()
+
+# ------------------------------------------------------------- summaries
+
+def summarizer_cmd():
+    return shlex.split(os.environ.get("FOCUS_REVIEW_SUMMARIZER", "claude -p"))
+
+def ai_summary(ch):
+    """One plain-words sentence describing the chunk, or '' on any failure."""
+    prompt = ("In one short sentence of plain words, say what this diff "
+              "changes. No preamble, no markdown, no code.\n\n"
+              + ch["patch"][:6000])
+    try:
+        res = subprocess.run(summarizer_cmd(), input=prompt,
+                             capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if res.returncode != 0 or not res.stdout.strip():
+        return ""
+    return res.stdout.strip().splitlines()[0].strip()
 
 # ------------------------------------------------------------ review loop
 
@@ -205,10 +262,15 @@ def review_loop(s, clear=True):
             return
 
         ch = queue[0]
+        if s.get("summaries") and "summary" not in ch:
+            print(dim("summarizing…"))
+            ch["summary"] = ai_summary(ch)
+            save_session(s)
         clear_screen(clear)
         header = "second look" if second_pass else "chunk"
-        done = sum(1 for x in s["chunks"] if x["status"] not in ("todo",))
         print(f"{progress_bar(s)}  {dim('·')}  {bold(header)}  {chunk_title(ch)}")
+        if ch.get("summary"):
+            print(f"  {cyan('⤷')} {ch['summary']}")
         if ch["note"]:
             print(yellow(f"  earlier note: {ch['note']}"))
         print()
@@ -278,7 +340,7 @@ def finish(s):
 # --------------------------------------------------------------- commands
 
 def cmd_start(argv):
-    order, split_over, clear = "size", SPLIT_DEFAULT, True
+    order, split_over, clear, summaries = "size", SPLIT_DEFAULT, True, False
     base = None
     it = iter(argv)
     for a in it:
@@ -288,12 +350,18 @@ def cmd_start(argv):
             split_over = int(next(it, SPLIT_DEFAULT))
         elif a == "--no-clear":
             clear = False
+        elif a == "--summaries":
+            summaries = True
         elif a.startswith("-"):
             sys.exit(f"focus-review: unknown option {a}")
         else:
             base = a
-    if order not in ("size", "large", "path"):
-        sys.exit("focus-review: --order must be size, large, or path")
+    if order not in ("size", "large", "path", "risk"):
+        sys.exit("focus-review: --order must be size, large, path, or risk")
+    if summaries and not shutil.which(summarizer_cmd()[0]):
+        print(yellow(f"note: summarizer '{summarizer_cmd()[0]}' not found — "
+                     "continuing without summaries."))
+        summaries = False
 
     existing = load_session(required=False)
     if existing and any(ch["status"] == "todo" for ch in existing["chunks"]):
@@ -307,17 +375,18 @@ def cmd_start(argv):
 
     keys = {"size": lambda ch: ch["added"] + ch["removed"],
             "large": lambda ch: -(ch["added"] + ch["removed"]),
-            "path": lambda ch: ch["file"]}
+            "path": lambda ch: ch["file"],
+            "risk": lambda ch: (-ch["risk"], ch["added"] + ch["removed"])}
     chunks.sort(key=keys[order])
 
     s = {"version": 1, "base": base,
          "head_branch": git("rev-parse", "--abbrev-ref", "HEAD").strip(),
          "head_sha": git("rev-parse", "HEAD").strip(),
-         "seconds": 0, "chunks": chunks}
+         "seconds": 0, "summaries": summaries, "chunks": chunks}
     save_session(s)
     total = sum(ch["added"] + ch["removed"] for ch in chunks)
-    print(f"{len(chunks)} chunks queued ({total} changed lines), smallest first."
-          if order == "size" else f"{len(chunks)} chunks queued.")
+    tail = {"size": ", smallest first", "risk": ", riskiest first"}.get(order, "")
+    print(f"{len(chunks)} chunks queued ({total} changed lines){tail}.")
     print(dim("Everything is saved as you go — quitting mid-review is free.\n"))
     review_loop(s, clear=clear)
 

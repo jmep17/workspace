@@ -37,7 +37,8 @@ PR review is hostile to ADHD brains in specific, nameable ways:
 ## CLI surface
 
 ```
-focus-review start [BASE] [--order size|large|path] [--split N] [--no-clear]
+focus-review start [BASE] [--order size|large|path|risk] [--split N]
+                   [--summaries] [--no-clear]
 focus-review            # resume (default when a session exists)
 focus-review status     # progress bar + where you left off, no side effects
 focus-review notes      # compile notes/flags to markdown (stdout)
@@ -70,11 +71,19 @@ break.
   it dependency-free.
 - Multiple concurrent sessions per repo (one PR at a time is the point).
 
+## Extensions (implemented)
+
+- `--order risk`: path keywords (auth, migration, crypto, concurrency, …)
+  plus risky tokens in added lines score each chunk; riskiest first,
+  tests/docs/lockfiles last. Chunks scoring ≥3 get a `⚠ risky` badge in
+  every ordering.
+- `--summaries`: an LLM pre-pass writes a one-sentence plain-words
+  description under each chunk title, cutting re-orientation cost after a
+  break. Lazily generated per chunk, cached in the session, `claude -p` by
+  default — override with `FOCUS_REVIEW_SUMMARIZER` (reads prompt on
+  stdin, prints one line). Missing summarizer degrades to no summaries.
+
 ## Future ideas
 
-- `--order risk`: churn × path heuristics (migrations, auth, concurrency
-  files first).
-- Optional LLM pre-pass: one-sentence "what this file's change does" as a
-  header per chunk to cut re-orientation cost.
 - `focus-review post` via `gh api` to file the compiled notes as a draft
   review.
