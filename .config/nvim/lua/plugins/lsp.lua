@@ -78,6 +78,18 @@ return {
         },
       })
 
+      -- CSS modules: resolves `styles.foo` in JS/TS back to `.foo` in the
+      -- sibling *.module.css. If the build camelCases kebab-case classnames
+      -- (`.btn--lg` consumed as `styles.btnLg`), add
+      -- `init_options = { camelCase = "dashes" }` so lookups still match.
+      vim.lsp.config("cssmodules_ls", {
+        -- Only the definition/completion side is wanted; vtsls owns hover in
+        -- these buffers and answers with the real TypeScript type.
+        on_attach = function(client)
+          client.server_capabilities.hoverProvider = false
+        end,
+      })
+
       local servers = {
         "vtsls",
         "eslint",
@@ -90,6 +102,8 @@ return {
         "marksman",
         "html",
         "cssls",
+        "cssmodules_ls", -- goto-definition for `styles.foo` (JS/TS buffers)
+        "css_variables", -- cross-file `var(--x)` goto-definition/hover (CSS buffers)
         "tailwindcss",
         "emmet_language_server",
       }
@@ -97,6 +111,40 @@ return {
       -- mason-lspconfig maps these names to Mason packages and installs them;
       -- automatic_enable (its default) then calls vim.lsp.enable() for each.
       require("mason-lspconfig").setup({ ensure_installed = servers })
+
+      -- `gd` on a CSS-modules class should land on the class in the .module.css,
+      -- not offer a two-item picker. A project that declares `*.module.css` in a
+      -- .d.ts shim (most TS apps do) makes vtsls answer the same position with
+      -- the shim's index signature, which is never what you wanted. So ask
+      -- cssmodules_ls first and jump straight there when it has an answer;
+      -- everything else falls through to the normal picker untouched.
+      local function goto_definition()
+        local clients = vim.lsp.get_clients({
+          bufnr = 0,
+          name = "cssmodules_ls",
+          method = "textDocument/definition",
+        })
+        if #clients == 0 then
+          return Snacks.picker.lsp_definitions()
+        end
+
+        local client = clients[1]
+        local win = vim.api.nvim_get_current_win()
+        local params = vim.lsp.util.make_position_params(win, client.offset_encoding)
+
+        client:request("textDocument/definition", params, function(err, result)
+          -- A Location comes back bare; LocationLink[] and Location[] as a list.
+          local target = result
+          if type(target) == "table" and not (target.uri or target.targetUri) then
+            target = target[1]
+          end
+          if err or not target then
+            return Snacks.picker.lsp_definitions()
+          end
+          vim.cmd("normal! m'") -- leave a jumplist entry for <C-o>
+          vim.lsp.util.show_document(target, client.offset_encoding, { focus = true })
+        end, 0)
+      end
 
       -- Per-buffer LSP behavior
       vim.api.nvim_create_autocmd("LspAttach", {
@@ -114,7 +162,7 @@ return {
           local map = function(lhs, rhs, desc, mode)
             vim.keymap.set(mode or "n", lhs, rhs, { buffer = buf, desc = desc })
           end
-          map("gd", function() Snacks.picker.lsp_definitions() end, "Goto definition")
+          map("gd", goto_definition, "Goto definition")
           map("gr", function() Snacks.picker.lsp_references() end, "References")
           map("gI", function() Snacks.picker.lsp_implementations() end, "Goto implementation")
           map("gy", function() Snacks.picker.lsp_type_definitions() end, "Goto type definition")

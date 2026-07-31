@@ -41,6 +41,7 @@ lua/config/
   autocmds.lua           QoL autocommands
 lua/plugins/             one file per concern; lazy.nvim imports the dir
   lsp.lua                Mason + vtsls/basedpyright/ruff/eslint + LspAttach keymaps
+  css.lua                nvim-highlight-colors: inline colour swatches
   completion.lua         blink.cmp (pinned v1)
   treesitter.lua         nvim-treesitter main branch + autotag + commentstring
   formatting.lua         conform: prettier/ruff/stylua, format-on-save + toggles
@@ -56,6 +57,27 @@ lua/plugins/             one file per concern; lazy.nvim imports the dir
   ai.lua                 claudecode.nvim (no Copilot — deliberate)
   colorscheme.lua        gruvbox (default), catppuccin, tokyonight
 ```
+
+## CSS modules and colours
+
+See [ADR 0007](../../docs/adr/0007-css-modules-navigation-and-inline-colours.md)
+for why these pieces were chosen.
+
+- `gd` on `styles.foo` in a JS/TS buffer jumps to the `.foo` rule in the
+  imported `*.module.css` (cssmodules_ls). It jumps straight there rather than
+  offering a picker — vtsls answers the same position with the project's
+  `*.module.css` type shim, which is never the thing you wanted. `gd`
+  everywhere else is unchanged.
+- If the build camelCases kebab-case classnames (`.btn--lg` written as
+  `styles.btnLg`), add `init_options = { camelCase = "dashes" }` to the
+  `cssmodules_ls` block in `lsp.lua` so lookups match.
+- Colour values show an inline swatch: hex, `rgb()`, `hsl()`, named colours,
+  Tailwind classes, and `var(--token)` usages resolved to the declared value.
+  `<leader>uc` toggles them.
+- That variable resolution only scans the current buffer. A token declared in
+  another file (a shared `tokens.css`) gets no swatch — use `gd` to jump to the
+  declaration or `K` to read its value, both answered project-wide by
+  css_variables.
 
 ## Conventions
 
