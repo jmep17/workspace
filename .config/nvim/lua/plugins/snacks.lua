@@ -1,13 +1,18 @@
 -- snacks.nvim: deliberately adopted for its QoL modules (see ADR 0003).
--- explorer now owns the explorer slot (ADR 0005 — replaced oil.nvim for
--- path-yanking). dashboard/scroll stay off as eye candy we opted out of.
+-- explorer owns the explorer slot (ADR 0005 — replaced oil.nvim for
+-- path-yanking).
+--
+-- dashboard/scroll/zen/image were off as "eye candy we opted out of"; the
+-- 2026-07 look overhaul turned them on (ADR 0008). They are still the cheapest
+-- modules here — all four are inert until you open a blank nvim, scroll, or
+-- put an image on screen.
 return {
   "folke/snacks.nvim",
   priority = 1000,
   lazy = false,
   opts = {
     bigfile = { enabled = true },
-    indent = { enabled = true },
+    indent = { enabled = true, animate = { enabled = true, duration = { step = 15, total = 200 } } },
     input = { enabled = true },
     lazygit = {},
     notifier = { enabled = true },
@@ -16,8 +21,44 @@ return {
     statuscolumn = { enabled = true },
     words = { enabled = true },
     explorer = { enabled = true }, -- also replaces netrw for `nvim <dir>`
-    dashboard = { enabled = false },
-    scroll = { enabled = false },
+    scroll = { enabled = true },
+    zen = { enabled = true },
+
+    -- Inline images, drawn with the Kitty graphics protocol — Ghostty speaks
+    -- it, and tmux passes it through (`allow-passthrough on` in
+    -- .config/tmux/tmux.conf; without that line images silently no-op).
+    -- Needs ImageMagick on PATH: `brew install imagemagick`.
+    -- Practical payoff: an `![](./mock.png)` in a README or a design note
+    -- renders in the buffer, and `<leader>ui` hovers the image under the
+    -- cursor — including SVG assets, which convert on the fly.
+    image = { enabled = true },
+
+    dashboard = {
+      enabled = true,
+      preset = {
+        header = [[
+   ███╗   ██╗██╗   ██╗██╗███╗   ███╗
+   ████╗  ██║██║   ██║██║████╗ ████║
+   ██╔██╗ ██║██║   ██║██║██╔████╔██║
+   ██║╚██╗██║╚██╗ ██╔╝██║██║╚██╔╝██║
+   ██║ ╚████║ ╚████╔╝ ██║██║ ╚═╝ ██║
+   ╚═╝  ╚═══╝  ╚═══╝  ╚═╝╚═╝     ╚═╝]],
+        -- Keys mirror the real keymaps below, so the dashboard doubles as a
+        -- reminder rather than teaching a second set of bindings.
+        -- stylua: ignore
+        keys = {
+          { icon = " ", key = "f", desc = "Find file", action = ":lua Snacks.dashboard.pick('files')" },
+          { icon = " ", key = "/", desc = "Grep", action = ":lua Snacks.dashboard.pick('live_grep')" },
+          { icon = " ", key = "r", desc = "Recent files", action = ":lua Snacks.dashboard.pick('oldfiles')" },
+          { icon = " ", key = "e", desc = "Explorer", action = ":lua Snacks.explorer()" },
+          { icon = " ", key = "p", desc = "Projects", action = ":lua Snacks.picker.projects()" },
+          { icon = " ", key = "c", desc = "Config", action = ":lua Snacks.dashboard.pick('files', { cwd = vim.fn.stdpath('config') })" },
+          { icon = "󰚩 ", key = "a", desc = "Claude", action = ":ClaudeCode" },
+          { icon = "󰒲 ", key = "l", desc = "Lazy", action = ":Lazy", enabled = package.loaded.lazy ~= nil },
+          { icon = " ", key = "q", desc = "Quit", action = ":qa" },
+        },
+      },
+    },
   },
   -- stylua: ignore
   keys = {
@@ -40,6 +81,7 @@ return {
     { "<leader>sk", function() Snacks.picker.keymaps() end, desc = "Keymaps" },
     { "<leader>sr", function() Snacks.picker.resume() end, desc = "Resume last picker" },
     { "<leader>su", function() Snacks.picker.undo() end, desc = "Undo history" },
+    { "<leader>si", function() Snacks.picker.icons() end, desc = "Icons/glyphs" },
     { "<leader>n", function() Snacks.picker.notifications() end, desc = "Notification history" },
     { '<leader>s"', function() Snacks.picker.registers() end, desc = "Registers" },
     -- git
@@ -51,6 +93,9 @@ return {
     -- ui
     { "<leader>uC", function() Snacks.picker.colorschemes() end, desc = "Colorscheme picker" },
     { "<leader>un", function() Snacks.notifier.hide() end, desc = "Dismiss notifications" },
+    { "<leader>uz", function() Snacks.zen() end, desc = "Zen mode" },
+    { "<leader>uZ", function() Snacks.zen.zoom() end, desc = "Zoom (zen, full width)" },
+    { "<leader>ui", function() Snacks.image.hover() end, desc = "Hover image at cursor" },
     -- words
     { "]]", function() Snacks.words.jump(vim.v.count1) end, desc = "Next reference" },
     { "[[", function() Snacks.words.jump(-vim.v.count1) end, desc = "Prev reference" },
@@ -80,6 +125,8 @@ return {
         Snacks.toggle.diagnostics():map("<leader>ud")
         Snacks.toggle.inlay_hints():map("<leader>uh")
         Snacks.toggle.indent():map("<leader>ug")
+        Snacks.toggle.scroll():map("<leader>uS")
+        Snacks.toggle.animate():map("<leader>ua")
       end,
     })
   end,

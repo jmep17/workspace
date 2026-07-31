@@ -52,28 +52,29 @@ if status is-interactive
     set -g __fish_git_prompt_char_dirtystate "*"
     set -g __fish_git_prompt_char_untrackedfiles "?"
 
-    # ── Colors (gruvbox dark, matching tmux status line & nvim) ──────
+    # ── Colors (catppuccin mocha, matching tmux status line & nvim) ──
     # set -g, not -U: universal variables persist in fish_variables,
     # which is machine state and gitignored — globals keep this file
     # the source of truth on every machine.
-    set -g fish_color_normal ebdbb2
-    set -g fish_color_command b8bb26
-    set -g fish_color_keyword fb4934
-    set -g fish_color_quote d79921
-    set -g fish_color_redirection d3869b
-    set -g fish_color_end fe8019
-    set -g fish_color_error fb4934
-    set -g fish_color_param ebdbb2
-    set -g fish_color_option 83a598
-    set -g fish_color_comment 928374
-    set -g fish_color_operator 8ec07c
-    set -g fish_color_escape fe8019
-    set -g fish_color_autosuggestion 928374
+    set -g fish_color_normal cdd6f4
+    set -g fish_color_command 89b4fa
+    set -g fish_color_keyword f38ba8
+    set -g fish_color_quote a6e3a1
+    set -g fish_color_redirection f5c2e7
+    set -g fish_color_end fab387
+    set -g fish_color_error f38ba8
+    set -g fish_color_param f2cdcd
+    set -g fish_color_option a6e3a1
+    set -g fish_color_comment 7f849c
+    set -g fish_color_operator f5c2e7
+    set -g fish_color_escape eba0ac
+    set -g fish_color_autosuggestion 6c7086
+    set -g fish_color_cancel f38ba8
     set -g fish_color_valid_path --underline
-    set -g fish_color_selection --background=504945
-    set -g fish_color_search_match --background=504945
-    set -g fish_pager_color_prefix fabd2f --bold
-    set -g fish_pager_color_completion ebdbb2
-    set -g fish_pager_color_description 928374
-    set -g fish_pager_color_selected_background --background=504945
+    set -g fish_color_selection --background=313244
+    set -g fish_color_search_match --background=313244
+    set -g fish_pager_color_prefix f5c2e7 --bold
+    set -g fish_pager_color_completion cdd6f4
+    set -g fish_pager_color_description 6c7086
+    set -g fish_pager_color_selected_background --background=313244
 end

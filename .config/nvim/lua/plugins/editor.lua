@@ -23,6 +23,28 @@ return {
     opts = {},
   },
 
+  -- Project-wide find & replace in a buffer you can edit and re-run.
+  -- The gap it fills: `:%s` is one file, and the grep picker finds matches
+  -- but won't change them — a rename that spans a component, its stories,
+  -- and its tests needs both halves in one place. Backed by ripgrep, with a
+  -- live preview of every replacement before anything is written.
+  {
+    "MagicDuck/grug-far.nvim",
+    cmd = "GrugFar",
+    keys = {
+      {
+        "<leader>sR",
+        function()
+          -- transient: the buffer is closed on exit rather than kept around
+          require("grug-far").open({ transient = true })
+        end,
+        mode = { "n", "v" },
+        desc = "Search and replace (project)",
+      },
+    },
+    opts = { headerMaxWidth = 80 },
+  },
+
   -- Jump anywhere with s/S
   {
     -- moved from github ggandor/leap.nvim (notice in that repo's README)

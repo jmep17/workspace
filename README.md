@@ -8,9 +8,9 @@ Domain language lives in [`CONTEXT.md`](CONTEXT.md); decisions in
 ```
 .config/   mirrors ~/.config — each child is symlinked in by name
   nvim/    Neovim config (see .config/nvim/README.md for details)
-  tmux/    tmux.conf — C-a prefix, vi copy mode, gruvbox status line
-  ghostty/ Ghostty config — gruvbox theme, ⌘-key tmux bindings
-  fish/    fish config — gruvbox colors/prompt; every tmux pane runs it
+  tmux/    tmux.conf — C-a prefix, vi copy mode, catppuccin status line
+  ghostty/ Ghostty config — catppuccin theme, Maple Mono, ⌘-key tmux bindings
+  fish/    fish config — catppuccin colors/prompt; every tmux pane runs it
 skills/    Claude Code skills      → linked as <config dir>/skills
 commands/  Claude Code commands    → linked as <config dir>/commands
 agents/    Claude Code subagents   → linked as <config dir>/agents
@@ -34,11 +34,13 @@ if you clone elsewhere (e.g. on the work laptop).
 ### 1. Install the tools
 
 ```fish
-brew install neovim tmux fish ripgrep fzf lazygit fnm
-brew install --cask ghostty font-jetbrains-mono-nerd-font
+brew install neovim tmux fish ripgrep fzf lazygit fnm imagemagick
+brew install --cask ghostty font-maple-mono-nf font-jetbrains-mono-nerd-font
 ```
 
 `node` (via fnm) and `python3` are needed for the nvim LSP/DAP toolchain.
+`imagemagick` backs inline image rendering in nvim; Maple Mono is the terminal
+font, with JetBrains Mono kept as the fallback in `.config/ghostty/config`.
 
 ### 2. Symlink the configs
 

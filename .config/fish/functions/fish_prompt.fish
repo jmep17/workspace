@@ -1,15 +1,16 @@
 # Minimal prompt: cwd, git branch (+ dirty markers, configured in
-# config.fish), status-colored arrow. Gruvbox hues matching config.fish.
+# config.fish), status-colored arrow. Catppuccin mocha hues matching
+# config.fish: blue cwd, overlay1 branch, green/red arrow on exit status.
 function fish_prompt
     set -l last $status
 
-    echo -n -s (set_color 83a598) (prompt_pwd) (set_color normal)
-    echo -n -s (set_color 928374) (fish_git_prompt " %s") (set_color normal)
+    echo -n -s (set_color 89b4fa) (prompt_pwd) (set_color normal)
+    echo -n -s (set_color 7f849c) (fish_git_prompt " %s") (set_color normal)
 
     if test $last -eq 0
-        set_color b8bb26
+        set_color a6e3a1
     else
-        set_color fb4934
+        set_color f38ba8
     end
     echo -n " ❯ "
     set_color normal

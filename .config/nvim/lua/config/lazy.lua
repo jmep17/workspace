@@ -23,14 +23,14 @@ require("lazy").setup({
   spec = {
     { import = "plugins" },
   },
-  install = { colorscheme = { "gruvbox", "habamax" } },
+  install = { colorscheme = { "catppuccin-mocha", "habamax" } },
   checker = { enabled = true, notify = false },
   change_detection = { notify = false },
   performance = {
     rtp = {
       disabled_plugins = {
         "gzip",
-        "netrwPlugin", -- oil.nvim replaces netrw
+        "netrwPlugin", -- snacks.explorer replaces netrw (ADR 0005)
         "tarPlugin",
         "tohtml",
         "tutor",

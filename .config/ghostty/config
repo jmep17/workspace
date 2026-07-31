@@ -4,19 +4,48 @@
 # Docs: ghostty +show-config --default --docs
 
 # ── Theme & appearance ───────────────────────────────────────────────
-# Gruvbox matches the nvim default; follows the OS light/dark switch.
+# Catppuccin matches the nvim default (mocha) and follows the OS light/dark
+# switch. Both flavours ship inside Ghostty — nothing to install.
 # Names are space-separated since Ghostty 1.2 (verify: ghostty +list-themes).
-theme = dark:Gruvbox Dark,light:Gruvbox Light
+theme = dark:Catppuccin Mocha,light:Catppuccin Latte
 
-# Nerd Font per the nvim requirements (icons in lualine/oil/snacks).
+# Maple Mono NF: round-cornered, ligature-heavy, and it bakes the Nerd Font
+# glyphs in, so one family covers both text and the icons lualine/snacks/
+# render-markdown draw. It also ships a true cursive italic, which is what
+# makes catppuccin's italic comments read as a different voice rather than
+# just slanted code.
+#   brew install --cask font-maple-mono-nf
+# Repeated font-family lines are a fallback chain, not an override: JetBrains
+# Mono stays as the second entry so a machine without Maple installed still
+# renders every glyph. Confirm what actually loaded with `ghostty +list-fonts`.
+font-family = Maple Mono NF
 font-family = JetBrainsMono Nerd Font
 font-size = 13
+
+# Ligatures are on by default (calt). To switch them off: font-feature = -calt
+# macOS-only: thickens stems slightly, which stops a light weight from looking
+# washed out on a non-Retina display.
+font-thicken = true
+
+# Line spacing. Percentages are relative to the font's natural cell, so this
+# survives a font-size change — the reason to prefer it over a pixel value.
+adjust-cell-height = 12%
 
 cursor-style = block
 cursor-style-blink = false
 
-window-padding-x = 6
-window-padding-y = 4
+# A whisper of transparency plus blur — enough to read as depth behind the
+# window without turning the desktop into background noise. Set
+# background-opacity = 1 to drop it entirely.
+background-opacity = 0.96
+background-blur = 20
+# Guarantees a minimum text/background contrast ratio no matter what a
+# program's own colours do, so the opacity above can never make output
+# unreadable (WCAG ratio, 1 = no enforcement).
+minimum-contrast = 1.05
+
+window-padding-x = 10
+window-padding-y = 8
 window-padding-balance = true
 unfocused-split-opacity = 0.85
 

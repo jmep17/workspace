@@ -1,5 +1,5 @@
 require("config.options")
 require("config.lazy")
-require("config.theme").setup("gruvbox")
+require("config.theme").setup("catppuccin-mocha")
 require("config.keymaps")
 require("config.autocmds")

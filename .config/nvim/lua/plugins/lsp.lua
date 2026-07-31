@@ -146,6 +146,19 @@ return {
         end, 0)
       end
 
+      -- Runs a specific code action kind without showing the picker. The
+      -- server advertises these as `source.*` actions; asking for one by
+      -- kind and applying it directly turns a four-keystroke menu walk into
+      -- a single binding.
+      local function source_action(kind)
+        return function()
+          vim.lsp.buf.code_action({
+            apply = true,
+            context = { only = { kind }, diagnostics = {} },
+          })
+        end
+      end
+
       -- Per-buffer LSP behavior
       vim.api.nvim_create_autocmd("LspAttach", {
         group = vim.api.nvim_create_augroup("wsnvim_lsp_attach", { clear = true }),
@@ -156,6 +169,21 @@ return {
           -- ruff: defer hover to basedpyright
           if client and client.name == "ruff" then
             client.server_capabilities.hoverProvider = false
+          end
+
+          -- TypeScript-only actions, bound only where vtsls is attached.
+          -- The `.ts` suffix on these kinds is vtsls'/tsserver's own naming,
+          -- not a filename — they apply in .tsx and .js buffers too.
+          if client and client.name == "vtsls" then
+            -- stylua: ignore start
+            local ts_map = function(lhs, rhs, desc)
+              vim.keymap.set("n", lhs, rhs, { buffer = buf, desc = desc })
+            end
+            ts_map("<leader>co", source_action("source.organizeImports"), "Organize imports")
+            ts_map("<leader>cM", source_action("source.addMissingImports.ts"), "Add missing imports")
+            ts_map("<leader>cu", source_action("source.removeUnused.ts"), "Remove unused code")
+            ts_map("<leader>cA", source_action("source.fixAll.ts"), "Fix all auto-fixable")
+            -- stylua: ignore end
           end
 
           -- stylua: ignore start

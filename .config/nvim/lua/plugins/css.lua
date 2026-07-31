@@ -30,7 +30,11 @@ return {
     virtual_symbol_prefix = "",
     virtual_symbol_suffix = " ",
     enable_var_usage = true,
-    enable_tailwind = true, -- tailwindcss is in the server list; match it here
+    -- Off deliberately: tailwind-tools.nvim renders class colours from the
+    -- language server, so they follow the project's tailwind.config theme.
+    -- This plugin's Tailwind support is a static table of stock colours,
+    -- which renders a confidently wrong swatch on any customised palette.
+    enable_tailwind = false,
     exclude_filetypes = {
       "help",
       "lazy",
