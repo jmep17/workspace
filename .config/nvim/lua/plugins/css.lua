@@ -25,7 +25,10 @@ return {
   },
   opts = {
     render = "virtual",
-    virtual_symbol = "󱓻",
+    -- Plain U+25A0, not a Nerd Font glyph: a missing glyph renders as tofu or
+    -- nothing at all, which reads as "the plugin is broken" rather than "wrong
+    -- font". This one draws in any font.
+    virtual_symbol = "■",
     virtual_symbol_position = "inline",
     virtual_symbol_prefix = "",
     virtual_symbol_suffix = " ",

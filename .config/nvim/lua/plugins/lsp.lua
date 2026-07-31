@@ -83,6 +83,11 @@ return {
       -- (`.btn--lg` consumed as `styles.btnLg`), add
       -- `init_options = { camelCase = "dashes" }` so lookups still match.
       vim.lsp.config("cssmodules_ls", {
+        -- Upstream roots on package.json alone, so the server silently never
+        -- starts when nvim is opened above the app directory or in a monorepo
+        -- whose packages don't each carry one. Fall back through the usual
+        -- project markers; imports resolve relative to the file either way.
+        root_markers = { "package.json", "tsconfig.json", "jsconfig.json", ".git" },
         -- Only the definition/completion side is wanted; vtsls owns hover in
         -- these buffers and answers with the real TypeScript type.
         on_attach = function(client)
