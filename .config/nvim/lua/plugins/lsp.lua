@@ -108,7 +108,6 @@ return {
         "html",
         "cssls",
         "cssmodules_ls", -- goto-definition for `styles.foo` (JS/TS buffers)
-        "css_variables", -- cross-file `var(--x)` goto-definition/hover (CSS buffers)
         "tailwindcss",
         "emmet_language_server",
       }
@@ -116,6 +115,14 @@ return {
       -- mason-lspconfig maps these names to Mason packages and installs them;
       -- automatic_enable (its default) then calls vim.lsp.enable() for each.
       require("mason-lspconfig").setup({ ensure_installed = servers })
+
+      -- css_variables gives cross-file `var(--x)` goto-definition/hover in CSS
+      -- buffers. Installed globally with pnpm rather than Mason, so it's absent
+      -- from the registry that mason-lspconfig's automatic_enable walks and has
+      -- to be enabled by hand. Config (cmd, filetypes, root_dir, lookupFiles)
+      -- still comes from nvim-lspconfig's lsp/css_variables.lua, which resolves
+      -- the binary from PATH.
+      vim.lsp.enable("css_variables")
 
       -- `gd` on a CSS-modules class should land on the class in the .module.css,
       -- not offer a two-item picker. A project that declares `*.module.css` in a
