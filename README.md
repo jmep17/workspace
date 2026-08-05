@@ -19,6 +19,9 @@ archive/   Retired skills/commands/agents — in git, not loaded
 bin/       claude-ui — local web UI managing all of the above
            claude-switch — switch between work/personal Claude accounts,
            with a per-profile devcontainer mode
+           plan-ship — copy plans/ handoff plans into the repo they
+           describe, renumbered and indexed
+plans/     Handoff implementation plans for other repos (see plans/README.md)
 .devcontainer/  isolated Claude Code environment (egress-firewalled)
 ```
 

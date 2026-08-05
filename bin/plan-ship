@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Copy handoff plans into another repo's plans/ dir, renumbered and indexed.
+
+Usage:  bin/plan-ship [options] TARGET_REPO [PLAN ...]
+
+Plans are written here (workspace `plans/`) but executed in the repo they
+describe. This ships them:
+
+  * copies each plan into TARGET_REPO/plans/ (created if absent)
+  * renumbers `001-slug.md` to the next free number in the target
+  * rewrites cross-references between plans shipped in the same run, so a
+    "Depends on: plans/001-foo.md" line still points at the right file
+  * inserts a status row per plan into TARGET_REPO/plans/README.md,
+    matching whatever columns that index already uses
+
+Nothing in the source repo is modified. Re-shipping a plan whose slug is
+already in the target is skipped unless --force is given.
+
+Examples:
+
+  bin/plan-ship ~/src/sauce-control                 # ship every plan
+  bin/plan-ship ~/src/sauce-control 001 002         # ship two, in order
+  bin/plan-ship --dry-run ~/src/sauce-control       # show what would happen
+  bin/plan-ship --dest advisor-plans ~/src/other    # non-default dest dir
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+PLAN_FILE_RE = re.compile(r"^(\d{3})-(.+)\.md$")
+# One pass, two shapes: a plan filename, or a bare "plan 002" / "plans/002"
+# reference. Single alternation so a rewritten number is never re-scanned and
+# renumbered twice (which is reachable when old and new number ranges overlap).
+# The `(?!-)` keeps the bare-word branch off the head of a filename.
+REF_RE = re.compile(
+    r"(?P<num>\d{3})-(?P<slug>[A-Za-z0-9._-]+)\.md"
+    r"|(?P<word>\bplans?[ /]?(?P<wnum>\d{3})\b(?!-))",
+    re.IGNORECASE,
+)
+INDEX_NAME = "README.md"
+
+INDEX_TEMPLATE = """# Implementation Plans
+
+Plans shipped by `plan-ship`. Each executor: read the plan fully before
+starting, honor its STOP conditions, and update your row when done.
+
+## Execution order & status
+
+| Plan | Title | Priority | Effort | Depends on | Status |
+|------|-------|----------|--------|------------|--------|
+
+Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) |
+REJECTED (with one-line rationale)
+"""
+
+
+@dataclass
+class Plan:
+    path: Path
+    number: str
+    slug: str
+    title: str
+    priority: str
+    effort: str
+    depends: str
+    new_number: str = ""
+
+    @property
+    def new_name(self) -> str:
+        return f"{self.new_number}-{self.slug}.md"
+
+
+def die(msg: str) -> None:
+    print(f"plan-ship: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def field(text: str, label: str, default: str = "—") -> str:
+    """Read `- **Label**: value` from a plan's Status section."""
+    m = re.search(rf"^\s*[-*]\s*\*\*{re.escape(label)}\*\*:\s*(.+)$", text, re.M)
+    if not m:
+        return default
+    value = m.group(1).strip()
+    # Keep the value itself; drop the prose that plans append after an em dash
+    # or in parentheses ("P1", not "P1 — the main hazard is ...").
+    value = re.split(r"\s+[—–]\s+|\s+\(", value)[0].strip()
+    value = value.replace("`", "").replace("**", "").rstrip(",").strip()
+    return value or default
+
+
+def read_plan(path: Path) -> Plan:
+    m = PLAN_FILE_RE.match(path.name)
+    if not m:
+        die(f"{path.name} is not named NNN-slug.md")
+    text = path.read_text(encoding="utf-8")
+    heading = re.search(r"^#\s*Plan\s*\d{3}\s*:\s*(.+)$", text, re.M)
+    title = heading.group(1).strip() if heading else path.stem
+    return Plan(
+        path=path,
+        number=m.group(1),
+        slug=m.group(2),
+        title=title,
+        priority=field(text, "Priority"),
+        effort=field(text, "Effort"),
+        depends=field(text, "Depends on", "—"),
+    )
+
+
+def collect_plans(src_dir: Path, wanted: list[str]) -> list[Plan]:
+    found = {}
+    for path in sorted(src_dir.glob("*.md")):
+        if path.name == INDEX_NAME:
+            continue
+        if PLAN_FILE_RE.match(path.name):
+            plan = read_plan(path)
+            found[plan.number] = plan
+    if not found:
+        die(f"no NNN-slug.md plans in {src_dir}")
+    if not wanted:
+        return [found[k] for k in sorted(found)]
+    picked = []
+    for w in wanted:
+        key = Path(w).name
+        m = PLAN_FILE_RE.match(key)
+        num = m.group(1) if m else key.zfill(3)
+        if num not in found:
+            die(f"no plan numbered {num} in {src_dir}")
+        picked.append(found[num])
+    return picked
+
+
+def next_number(dest_dir: Path) -> int:
+    used = [
+        int(m.group(1))
+        for p in dest_dir.glob("*.md")
+        if (m := PLAN_FILE_RE.match(p.name))
+    ]
+    return max(used, default=0) + 1
+
+
+def existing_slugs(dest_dir: Path) -> dict[str, str]:
+    out = {}
+    for p in dest_dir.glob("*.md"):
+        m = PLAN_FILE_RE.match(p.name)
+        if m:
+            out[m.group(2)] = m.group(1)
+    return out
+
+
+def rewrite(text: str, mapping: dict[str, Plan]) -> str:
+    """Repoint references to plans shipped in this same run."""
+
+    def sub(m: re.Match[str]) -> str:
+        if m.group("word"):
+            plan = mapping.get(m.group("wnum"))
+            if not plan:
+                return m.group(0)
+            return m.group(0).replace(m.group("wnum"), plan.new_number)
+        plan = mapping.get(m.group("num"))
+        if plan and plan.slug == m.group("slug"):
+            return plan.new_name
+        return m.group(0)
+
+    return REF_RE.sub(sub, text)
+
+
+def index_row(plan: Plan, headers: list[str], mapping: dict[str, Plan]) -> str:
+    depends = rewrite(plan.depends, mapping)
+    values = {
+        "plan": plan.new_number,
+        "title": plan.title,
+        "priority": plan.priority,
+        "effort": plan.effort,
+        "depends on": depends,
+        "depends": depends,
+        "status": "TODO",
+    }
+    cells = [values.get(h.strip().lower(), "—") for h in headers]
+    return "| " + " | ".join(cells) + " |"
+
+
+def update_index(dest_dir: Path, plans: list[Plan], mapping: dict[str, Plan],
+                 dry_run: bool) -> str:
+    index = dest_dir / INDEX_NAME
+    text = index.read_text(encoding="utf-8") if index.exists() else INDEX_TEMPLATE
+    lines = text.splitlines()
+
+    header_i = None
+    for i, line in enumerate(lines):
+        if line.strip().startswith("|") and "plan" in line.lower() and "title" in line.lower():
+            header_i = i
+            break
+    if header_i is None:
+        die(f"{index} has no '| Plan | Title | ...' table; add one or delete the file")
+
+    headers = [c.strip() for c in lines[header_i].strip().strip("|").split("|")]
+    last = header_i + 1  # separator row
+    while last + 1 < len(lines) and lines[last + 1].strip().startswith("|"):
+        last += 1
+
+    rows = [index_row(p, headers, mapping) for p in plans]
+    new_lines = lines[: last + 1] + rows + lines[last + 1 :]
+    out = "\n".join(new_lines) + "\n"
+    if not dry_run:
+        index.write_text(out, encoding="utf-8")
+    return "\n".join(rows)
+
+
+def main() -> int:
+    here = Path(__file__).resolve().parent.parent
+    ap = argparse.ArgumentParser(
+        description="Ship handoff plans into another repo, renumbered and indexed.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument("target", help="path to the target repo")
+    ap.add_argument("plans", nargs="*", help="plan numbers or filenames (default: all)")
+    ap.add_argument("--from", dest="src", default=str(here / "plans"),
+                    help="source plans dir (default: %(default)s)")
+    ap.add_argument("--dest", default="plans",
+                    help="dest dir inside the target repo (default: %(default)s)")
+    ap.add_argument("--force", action="store_true",
+                    help="ship even if a plan with the same slug is already there")
+    ap.add_argument("--dry-run", action="store_true", help="print actions, change nothing")
+    args = ap.parse_args()
+
+    src_dir = Path(args.src).expanduser().resolve()
+    if not src_dir.is_dir():
+        die(f"source dir {src_dir} does not exist")
+
+    target = Path(args.target).expanduser().resolve()
+    if not target.is_dir():
+        die(f"target repo {target} does not exist")
+    if not (target / ".git").exists():
+        print(f"plan-ship: warning: {target} is not a git repo", file=sys.stderr)
+
+    dest_dir = target / args.dest
+    if not dest_dir.exists():
+        print(f"create  {dest_dir}")
+        if not args.dry_run:
+            dest_dir.mkdir(parents=True)
+    elif not dest_dir.is_dir():
+        die(f"{dest_dir} exists and is not a directory")
+
+    plans = collect_plans(src_dir, args.plans)
+
+    already = existing_slugs(dest_dir) if dest_dir.exists() else {}
+    if not args.force:
+        kept = []
+        for p in plans:
+            if p.slug in already:
+                print(f"skip    {p.path.name} — already in target as "
+                      f"{already[p.slug]}-{p.slug}.md (use --force to ship again)")
+            else:
+                kept.append(p)
+        plans = kept
+    if not plans:
+        print("nothing to ship")
+        return 0
+
+    n = next_number(dest_dir) if dest_dir.exists() else 1
+    for p in plans:
+        p.new_number = f"{n:03d}"
+        n += 1
+
+    mapping = {p.number: p for p in plans}
+
+    for p in plans:
+        text = rewrite(p.path.read_text(encoding="utf-8"), mapping)
+        out = dest_dir / p.new_name
+        print(f"copy    {p.path.name} -> {out.relative_to(target)}")
+        if not args.dry_run:
+            out.write_text(text, encoding="utf-8")
+
+    rows = update_index(dest_dir, plans, mapping, args.dry_run)
+    print(f"index   {(dest_dir / INDEX_NAME).relative_to(target)}")
+    for row in rows.splitlines():
+        print(f"        {row}")
+
+    if args.dry_run:
+        print("\n(dry run — nothing written)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
