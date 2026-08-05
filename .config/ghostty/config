@@ -3,6 +3,24 @@
 # Reload with cmd+shift+, — no restart needed for most keys.
 # Docs: ghostty +show-config --default --docs
 
+# ── Shell & startup command ──────────────────────────────────────────
+# Every surface starts tmux, attaching to (or creating) session "main" —
+# so ⌘N/⌘T mirror that session; detach (prefix d) to close a window
+# without killing it. Full path because Ghostty launches without brew's
+# PATH; on an Intel Mac use /usr/local/bin/tmux instead.
+#
+# This is the *only* `command` line — Ghostty takes the last one it
+# parses, so a second one silently wins. Fish is not set here: tmux
+# spawns it via `set -g default-shell` in .config/tmux/tmux.conf, and
+# it is also the login shell (chsh) for everything outside Ghostty.
+command = /opt/homebrew/bin/tmux new-session -A -s main
+
+# Inside those panes tmux runs fish (.config/fish in this repo); Ghostty
+# detects it and injects shell integration through env vars that fish's
+# vendor conf.d picks up inside tmux.
+shell-integration = detect
+shell-integration-features = cursor,sudo,title
+
 # ── Theme & appearance ───────────────────────────────────────────────
 # Gruvbox matches the nvim default; follows the OS light/dark switch.
 # Names are space-separated since Ghostty 1.2 (verify: ghostty +list-themes).
@@ -57,18 +75,6 @@ keybind = cmd+physical:nine=text:\x019
 # from inside tmux with prefix x instead.
 
 # ── Behavior ─────────────────────────────────────────────────────────
-# Every surface starts tmux, attaching to (or creating) session "main" —
-# so ⌘N/⌘T mirror that session; detach (prefix d) to close a window
-# without killing it. Full path because Ghostty launches without brew's
-# PATH; on an Intel Mac use /usr/local/bin/tmux instead.
-command = /opt/homebrew/bin/tmux new-session -A -s main
-
-# Inside those panes tmux runs fish (.config/fish in this repo, via tmux's
-# default-shell); Ghostty detects it and injects shell integration
-# through env vars that fish's vendor conf.d picks up inside tmux.
-shell-integration = detect
-shell-integration-features = cursor,sudo,title
-
 copy-on-select = clipboard
 clipboard-paste-protection = true
 mouse-hide-while-typing = true
