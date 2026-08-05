@@ -6,9 +6,17 @@ Built greenfield for ownership — every plugin here was a deliberate choice
 
 ## Requirements
 
-- Neovim ≥ 0.11 (built against 0.12)
-- `git`, `node` (fnm), `python3`, `rg`, `fzf`, `lazygit`
+- Neovim ≥ 0.12 (nvim-treesitter's `main` branch requires it)
+- `git`, a C compiler, `tree-sitter` CLI ≥ 0.26.1, `curl`/`tar`/`unzip`
+- `node` (fnm), `python3` — Mason skips every package whose runtime is absent
+- `rg`, `fzf`, `lazygit`, `gh` (authenticated), the `claude` CLI
+- `css-variables-language-server`, installed globally with pnpm/npm
 - A Nerd Font
+
+Per-package-manager install commands for all of the above — Homebrew,
+MacPorts, apt, dnf, pacman, zypper, apk, Nix, winget, Scoop, Chocolatey — are
+in [`TOOLCHAIN.md`](TOOLCHAIN.md), along with what Mason does and doesn't
+handle.
 
 ## Bootstrap
 
@@ -22,6 +30,10 @@ ln -s ~/src/workspace/.config/nvim ~/.config/nvim
 First launch installs plugins (lazy.nvim), then LSP servers/formatters/
 debuggers (Mason — watch `:Mason` for progress). Treesitter parsers compile
 via `:TSUpdate` during install.
+
+Install the toolchain *first*: Mason silently skips any package whose runtime
+is missing, so a machine without `node` ends up with Python and Lua support
+and nothing else. See [`TOOLCHAIN.md`](TOOLCHAIN.md).
 
 The retired LazyVim setup is preserved: config at
 `~/.config/nvim-lazyvim-backup`, data/state/cache under the same

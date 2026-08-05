@@ -34,11 +34,17 @@ if you clone elsewhere (e.g. on the work laptop).
 ### 1. Install the tools
 
 ```fish
-brew install neovim tmux fish ripgrep fzf lazygit fnm
+brew install neovim tmux fish ripgrep fzf lazygit fnm gh tree-sitter
 brew install --cask ghostty font-jetbrains-mono-nerd-font
+fnm install --lts
+pnpm add -g css-variables-language-server
 ```
 
-`node` (via fnm) and `python3` are needed for the nvim LSP/DAP toolchain.
+`node` (via fnm), `python3`, and a C compiler (`xcode-select --install`) are
+needed for the nvim LSP/DAP/treesitter toolchain — Mason silently skips any
+package whose runtime is missing. Non-Homebrew package managers (apt, dnf,
+pacman, zypper, apk, Nix, MacPorts, winget, Scoop, Chocolatey) are covered in
+[`.config/nvim/TOOLCHAIN.md`](.config/nvim/TOOLCHAIN.md).
 
 ### 2. Symlink the configs
 
