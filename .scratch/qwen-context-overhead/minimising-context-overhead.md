@@ -159,7 +159,42 @@ For programmatic use, `claude-agent-sdk` is the cleanest minimal harness: **its 
 
 ---
 
-## 10. Verification loop
+## 10. Variant: keeping web fetch and the Chrome DevTools MCP
+
+When the workflow needs web access and browser control, the levers change but the approach doesn't: keep the capability, strip everything around it.
+
+**Web fetch — cheap to keep, so keep it.**
+
+- `WebFetch` is a *client-side* tool: Claude Code fetches the URL itself, converts to markdown, and digests it with the small-fast-model slot. It works fine on a Qwen backend — just remove it from the deny list. Its schema is a few hundred tokens, not thousands. Two knobs: the digestion calls route to `ANTHROPIC_DEFAULT_HAIKU_MODEL` (map it to a small Qwen or the main model, or those requests fail); `skipWebFetchPreflight: true` skips the domain-safety pre-check for restricted networks.
+- `WebSearch` is different: it's an Anthropic *server-side* tool (already unavailable on Bedrock per the docs) and will not work through a Qwen endpoint — keep it denied; its schema is dead weight. If search is needed, WebFetch against a search page or a single lightweight search MCP (Brave/Tavily, ~1 tool) is the substitute.
+
+**Chrome DevTools MCP — the official server (ChromeDevTools/chrome-devtools-mcp) now exposes 67 tools across 11 categories.** Loaded whole on a Qwen backend (where schema deferral is off, §4) that is easily 15–20K+ tokens of schemas per request — the generic measurement is "up to ~18K per MCP server" and this is one of the largest. Three layers of mitigation, in order:
+
+1. **Server-side category flags** — the server ships its own trimming: `--categoryPerformance=false --categoryNetwork=false --categoryEmulation=false` (Extensions/PWA/WebMCP/third-party are off by default), and a **`--slim` mode that exposes only 3 tools** (navigate, evaluate script, screenshot). Start from `--slim` and add categories only when a task demands them.
+2. **Client-side bare-name denies** for finer grain: `"deny": ["mcp__chrome-devtools__take_heap_snapshot", ...]` removes individual schemas (same removal semantics as built-ins, §2). Useful when a category is mostly needed but one or two tools return giant payloads.
+3. **Cap the responses, which are the real killer**: DOM/a11y snapshots, console dumps, and network logs are huge — `MAX_MCP_OUTPUT_TOKENS=4000–8000` on small windows. Screenshots: set `--screenshotFormat=jpeg --screenshotQuality=60 --screenshotMaxWidth=1024` server-side; and note **screenshots are image blocks — only useful if the backend has vision**. Qwen3.8-27B does (vision encoder); Qwen3-8B does not — on text-only backends deny the screenshot tool and rely on `take_snapshot` (text a11y tree) instead.
+
+Load it with `--strict-mcp-config --mcp-config devtools.json` so it's the *only* server, via plain MCP config rather than the plugin install (the plugin bundles skills, which re-adds skill-listing overhead).
+
+**Budget math.** Trimmed harness (recipe-B level) + WebFetch + devtools `--slim` ≈ 4–6K tokens fixed — workable even at 32K, though a browsing session's *content* (pages, snapshots) fills a 32K window within a few tool calls regardless. Realistic floor for "web + browser control on Qwen": Qwen3-8B with YaRN at 131K, and comfortable on Qwen3.8-27B at 262K. Full 67-tool devtools + web content on native 32K does not meaningfully fit.
+
+```jsonc
+// devtools.json — pass via --mcp-config, with --strict-mcp-config
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "chrome-devtools-mcp@latest", "--slim",
+               "--screenshotFormat=jpeg", "--screenshotQuality=60", "--screenshotMaxWidth=1024"]
+    }
+  }
+}
+```
+
+Recipe deltas: in recipes A/B drop `"WebFetch"` from the deny list (keep `"WebSearch"`), keep `MAX_MCP_OUTPUT_TOKENS` at 4000–8000, and confirm the haiku-slot mapping. Alternative worth benchmarking if even `--slim` is too heavy or the model fumbles the tools: no browser MCP at all — let the agent drive Playwright through Bash scripts (zero schema overhead, and script-writing is closer to what code-tuned Qwen models are good at).
+
+## 11. Verification loop
 
 1. Start a session, run `/context all` — record System prompt / System tools / MCP / Memory / Skills numbers.
 2. Apply one lever, restart, re-run `/context`. (System prompt is rebuilt only on `/clear`/restart.)
@@ -173,6 +208,8 @@ For programmatic use, `claude-agent-sdk` is the cleanest minimal harness: **its 
 Official docs: code.claude.com/docs/en/{context-window, headless, cli-reference, env-vars, settings, permissions, mcp, skills, commands, model-config, costs, llm-gateway-protocol, agent-sdk/modifying-system-prompts}.
 
 Measurements & community: jdhodges.com (`/context` numbers); aihero.dev "How To Kill The Bloat"; Piebald-AI/claude-code-system-prompts; getunblocked.com (GitHub MCP ~42K); mindstudio.ai (MCP overhead); zenn.dev/sqer (deny-rule savings); mykolaaleksandrov.dev (73% payload cut; llama.cpp prompt-cache fix); dev.to/mfolsom "The Ghost in the CLI"; roborhythms.com (local vLLM setup, KV-cache).
+
+Chrome DevTools MCP: github.com/ChromeDevTools/chrome-devtools-mcp (67 tools, category flags, `--slim`, screenshot flags); claudemarketplaces.com (tool listing); mindstudio.ai (per-server ~18K upfront-schema measurement).
 
 GitHub issues: anthropics/claude-code #52979 (~31K for "hi"), #46526, #30480/#66073 (tool removal), #30571 (`includeGitInstructions`), #57941 (skill budget vs 200K baseline), #20031/#22893/#30926 (beta-header leakage), #9636/#23751 (compact-threshold heuristics); ollama/ollama #15316 (no auto-compact on local windows); llama.cpp PR #17570 + discussion #27281 (Anthropic API; Qwen3.8 template fix); vllm-project/vllm #21313/#22627; anthropic-agent-sdk-typescript #115.
 
